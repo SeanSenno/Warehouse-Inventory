@@ -323,6 +323,17 @@ async function saveInventory(){
   return res;
 }
 
+/* Send one change. If the Apps Script has not been updated yet, use the old
+   whole-Sheet save so the app keeps working. */
+async function sendChange(payload,oldWay){
+  const res=await apiFetch(PROXY,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(payload)});
+  if(res&&res.error){
+    if(res.error.indexOf('Unknown action')===0){await oldWay();return {};}
+    throw new Error(res.error);
+  }
+  return res||{};
+}
+
 async function appendLog(entry){
   await apiFetch(PROXY,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'appendLog',row:[entry.timestamp,entry.action,entry.itemId,entry.itemName,entry.qty,entry.person,entry.reason]})});
 }
@@ -443,11 +454,20 @@ async function saveItem(){
     cost:document.getElementById('f-cost').value.trim()
   };
   const snapshot=items.slice();
-  if(editId!==null){items=items.map(i=>i.id===editId?Object.assign({},i,data):i);}
-  else{items.push(Object.assign({},data,{id:nextId++}));}
+  const original=editId!==null?items.find(i=>i.id===editId):null;
+  const changes={};
+  Object.keys(data).forEach(k=>{if(!original||String(original[k])!==String(data[k]))changes[k]=data[k];});
+  if(original&&!Object.keys(changes).length){closeIM();btn.disabled=false;btn.textContent='Save Item';setSync('No changes to save','ok');return;}
+  let added=null;
+  if(original){items=items.map(i=>i.id===original.id?Object.assign({},i,data):i);}
+  else{added=Object.assign({},data,{id:nextId++});items.push(added);}
   closeIM();buildCategoryDropdowns();renderAll();
-  setSync('Saving '+items.length+' rows to Google Sheets...','syncing');
-  try{await saveInventory();setSync('Saved successfully','ok');}
+  setSync('Saving to Google Sheets...','syncing');
+  try{
+    const res=await sendChange({action:'saveItem',id:original?original.id:'',changes:changes,expectedQty:original?original.qty:0},saveInventory);
+    if(added&&res.id){added.id=res.id;nextId=Math.max(nextId,res.id+1);renderAll();}
+    setSync('Saved successfully','ok');
+  }
   catch(e){items=snapshot;buildCategoryDropdowns();renderAll();setSync('Save FAILED, change rolled back: '+e.message,'err');alert('Save failed. Your change was rolled back so the Sheet is not corrupted.\n\n'+e.message);}
   btn.disabled=false;btn.textContent='Save Item';
 }
@@ -460,7 +480,7 @@ async function delItem(id){
   items=items.filter(i=>i.id!==id);
   buildCategoryDropdowns();renderAll();
   setSync('Saving...','syncing');
-  try{await saveInventory();setSync('Deleted and saved','ok');}
+  try{await sendChange({action:'deleteItem',id:id},saveInventory);setSync('Deleted and saved','ok');}
   catch(e){items=snapshot;buildCategoryDropdowns();renderAll();setSync('Delete FAILED, rolled back: '+e.message,'err');alert('Delete failed and was rolled back.\n\n'+e.message);}
 }
 
@@ -498,7 +518,13 @@ async function processCO(){
   log.push(entry);
   closeCO();renderAll();
   setSync('Saving to Google Sheets...','syncing');
-  try{await Promise.all([saveInventory(),appendLog(entry)]);setSync('Saved successfully','ok');}
+  const itemId=coId;
+  try{
+    const res=await sendChange({action:'adjustQty',id:itemId,direction:action,qty:qty,row:[entry.timestamp,entry.action,entry.itemId,entry.itemName,entry.qty,entry.person,entry.reason]},
+      ()=>Promise.all([saveInventory(),appendLog(entry)]));
+    if(typeof res.qty==='number'){items=items.map(i=>i.id===itemId?Object.assign({},i,{qty:res.qty}):i);renderAll();}
+    setSync('Saved successfully','ok');
+  }
   catch(e){items=snapshot;log.pop();renderAll();setSync('Save FAILED, rolled back: '+e.message,'err');alert('Save failed and was rolled back.\n\n'+e.message);}
   btn.disabled=false;btn.textContent='Confirm';
 }
