@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Re-Bath Shelf Labels</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:Arial,Helvetica,sans-serif;color:#6D6E70;background:#f4f5f7;font-size:16px}
+  .ui{padding:20px;display:grid;gap:14px;max-width:8.5in;margin:0 auto}
+  h1{font-family:Georgia,serif;color:#435465;font-size:24px}
+  .controls{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
+  label{display:block;font-size:14px;font-weight:bold;color:#435465;margin-bottom:4px}
+  select,input{font:inherit;min-height:44px;padding:8px 10px;border:1px solid #9aa3ab;border-radius:6px;background:#fff}
+  button{font:inherit;font-weight:bold;background:#A90533;color:#fff;border:0;border-radius:6px;min-height:44px;padding:0 20px;cursor:pointer}
+  button:disabled{opacity:.45}
+  .page{width:8.5in;height:11in;background:#fff;margin:0 auto 20px;padding:.5in .15625in 0;display:grid;grid-template-columns:4in 4in;column-gap:.1875in;grid-auto-rows:2in;align-content:start;overflow:hidden}
+  .label{height:2in;padding:.16in .2in;display:flex;gap:.16in;align-items:center;overflow:hidden}
+  .label svg{width:1.55in;height:1.55in;flex:none}
+  .txt{flex:1;min-width:0;max-height:1.68in;overflow:hidden;color:#222;font-size:10.5pt;line-height:1.25}
+  .txt b{display:block;font-size:17pt;line-height:1.1;margin-bottom:.05in;overflow-wrap:anywhere}
+  .txt b.long{font-size:12.5pt}
+  .txt strong{display:block}
+  @media print{@page{size:letter;margin:0}body{background:#fff}.ui{display:none}.page{margin:0;break-after:page}.page:last-child{break-after:auto}}
+</style>
+</head>
+<body>
+<div class="ui">
+  <h1>Shelf labels</h1>
+  <p>Prints on 2 × 4 inch label sheets, 10 per page (Avery 5163 size). Set the print scale to 100% and margins to None. Print one page on plain paper first and hold it against a label sheet.</p>
+  <div class="controls">
+    <div><label for="cat">Category</label><select id="cat"></select></div>
+    <div><label for="find">Search</label><input id="find" placeholder="SKU, name or finish"></div>
+    <button id="print" disabled>Print</button>
+  </div>
+  <p id="msg" role="status">Loading inventory…</p>
+</div>
+<div id="pages"></div>
+<script src="lib/qrcode.js"></script>
+<script>
+const API='https://script.google.com/macros/s/AKfycbxmKcUMX_kQ51jDcsnnBEggjnwc15l-PW1kbb7O5ndvs1hZn2Z9g3emQnhJlMQ0k-wSgQ/exec';
+const SCAN='https://seansenno.github.io/Warehouse-Inventory/scan.html?sku=';
+const $=id=>document.getElementById(id);
+const S=v=>(v===null||v===undefined)?'':String(v).trim();
+const esc=v=>S(v).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+let items=[];
+function qr(sku){const q=qrcode(0,'M');q.addData(SCAN+encodeURIComponent(sku));q.make();return q.createSvgTag({cellSize:4,margin:16,scalable:true});}
+function draw(){
+  const cat=$('cat').value,f=$('find').value.trim().toLowerCase();
+  const list=items.filter(i=>(!cat||i.cat===cat)&&(!f||[i.sku,i.name,i.finish,i.details].join(' ').toLowerCase().includes(f)));
+  let html='';
+  for(let p=0;p<list.length;p+=10)html+='<div class="page">'+list.slice(p,p+10).map(i=>'<div class="label">'+qr(i.sku)+'<div class="txt"><b'+(i.sku.length>8?' class="long"':'')+'>'+esc(i.sku)+'</b><strong>'+esc(i.name)+'</strong>'+esc(i.finish)+(i.details?'<br>'+esc(i.details):'')+'</div></div>').join('')+'</div>';
+  $('pages').innerHTML=html;$('print').disabled=!list.length;
+  $('msg').textContent=list.length+' label'+(list.length===1?'':'s')+' on '+Math.ceil(list.length/10)+' page'+(list.length>0&&list.length<=10?'':'s');
+}
+(async()=>{
+  try{
+    const rows=await(await fetch(API+'?action=getInventory&t='+Date.now())).json();
+    if(!Array.isArray(rows))throw new Error();
+    items=rows.slice(1).map(r=>({name:S(r[1]),sku:S(r[2]),cat:S(r[3]),finish:S(r[4]),details:S(r[5])})).filter(i=>i.name&&i.sku)
+      .sort((a,b)=>a.sku.localeCompare(b.sku,undefined,{numeric:true}));
+    const cats=[...new Set(items.map(i=>i.cat))].filter(Boolean).sort();
+    $('cat').innerHTML='<option value="">All categories</option>'+cats.map(c=>'<option value="'+esc(c)+'">'+esc(c)+'</option>').join('');
+    if(cats.includes('Wall Surrounds'))$('cat').value='Wall Surrounds';
+    draw();
+  }catch(e){$('msg').textContent='Could not load inventory. Check your connection and reload.';}
+})();
+$('cat').onchange=draw;$('find').oninput=draw;$('print').onclick=()=>window.print();
+</script>
+</body>
+</html>

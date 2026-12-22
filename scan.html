@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Re-Bath Material Scanner</title>
+<style>
+  :root{--red:#A90533;--slate:#435465;--blue:#8CB6C9;--grey:#6D6E70;--line:#EEEEEE;--head:Georgia,'Times New Roman',serif}
+  *{box-sizing:border-box;margin:0;padding:0}
+  [hidden]{display:none!important}
+  body{font-family:Arial,Helvetica,sans-serif;color:var(--grey);background:#f4f5f7;font-size:16px;line-height:1.4;padding-bottom:110px}
+  header{background:var(--slate);color:#fff;padding:14px 16px;padding-top:calc(14px + env(safe-area-inset-top))}
+  h1{font-family:var(--head);font-size:21px}
+  .test{background:#FFF3CD;color:#6b5200;padding:10px 16px;font-size:14px;font-weight:bold}
+  main{max-width:560px;margin:0 auto;padding:16px;display:grid;gap:16px}
+  .status{font-size:14px}.status.bad{color:var(--red);font-weight:bold}
+  label{display:block;font-size:14px;font-weight:bold;color:var(--slate);margin-bottom:5px}
+  input{width:100%;min-height:48px;padding:10px 12px;border:1px solid #9aa3ab;border-radius:6px;font:inherit;color:#333;background:#fff}
+  input:focus-visible,button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+  .fields{display:grid;gap:12px}
+  button{font:inherit;font-weight:bold;border:0;border-radius:6px;min-height:48px;padding:0 18px;cursor:pointer}
+  button:disabled{opacity:.45}
+  .primary{background:var(--red);color:#fff}.dark{background:var(--slate);color:#fff}.plain{background:#fff;color:var(--slate);border:1px solid #9aa3ab}
+  #scanBtn{width:100%;min-height:72px;font-size:20px}
+  .typed{display:flex;gap:8px}.typed input{flex:1;min-width:0}
+  h2{font-family:var(--head);font-size:18px;color:var(--slate)}
+  .row{background:#fff;border-bottom:1px solid var(--line);padding:12px;display:flex;gap:12px;align-items:center}
+  .row div{flex:1;min-width:0}.row b{color:var(--slate)}.row small{display:block;font-size:14px}
+  .row .flag{color:var(--red);font-weight:bold}
+  .row .qty{flex:none;font-size:20px;font-weight:bold;color:var(--slate)}
+  .row button{flex:none;padding:0 12px;min-height:44px}
+  .empty{background:#fff;padding:20px;text-align:center}
+  .bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #ccc;padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
+  .bar button{display:block;width:100%;max-width:528px;margin:0 auto;min-height:56px;font-size:18px}
+  .sheet{position:fixed;inset:0;background:rgba(30,40,50,.6);display:flex;align-items:flex-end;justify-content:center;z-index:5}
+  .panel{background:#fff;width:100%;max-width:560px;border-radius:12px 12px 0 0;padding:20px 16px calc(20px + env(safe-area-inset-bottom));display:grid;gap:14px;max-height:92vh;overflow:auto}
+  .panel h2{font-size:22px}
+  .stock{font-size:17px;color:var(--slate)}.warn{background:#fdf3f5;color:var(--red);padding:12px;border-radius:6px;font-size:15px}
+  .step{display:grid;grid-template-columns:64px 1fr 64px;gap:10px}.step button{font-size:28px;min-height:60px;padding:0}.step input{text-align:center;font-size:26px;font-weight:bold;min-height:60px}
+  .two{display:grid;grid-template-columns:1fr 2fr;gap:10px}
+  #cam{position:fixed;inset:0;background:#000;z-index:6;display:flex;flex-direction:column}
+  #cam video{flex:1;min-height:0;width:100%;object-fit:cover}
+  #aim{position:absolute;left:50%;top:44%;width:min(66vw,280px);aspect-ratio:1;transform:translate(-50%,-50%);border:4px solid #fff;border-radius:16px;box-shadow:0 0 0 2000px rgba(0,0,0,.35)}
+  #camMsg{position:absolute;left:0;right:0;top:calc(20px + env(safe-area-inset-top));text-align:center;color:#fff;font-weight:bold;padding:0 20px;z-index:1}
+  #cam button{position:relative;margin:14px 16px calc(14px + env(safe-area-inset-bottom));min-height:56px}
+</style>
+</head>
+<body>
+<header><h1>Material Scanner</h1></header>
+<div class="test" id="testBar" hidden>TEST MODE: stock will not change and no receipt is sent.</div>
+<main>
+  <p class="status" id="status" role="status">Loading inventory…</p>
+  <div class="fields">
+    <div><label for="who">Your name</label><input id="who" autocomplete="name"></div>
+    <div><label for="job">Customer / job name</label><input id="job" autocomplete="off"></div>
+  </div>
+  <button class="dark" id="scanBtn" disabled>Scan a label</button>
+  <form class="typed" id="typed">
+    <input id="sku" aria-label="Type a SKU" placeholder="Or type the SKU" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
+    <button class="plain" id="findBtn" disabled>Find</button>
+  </form>
+  <section><h2 id="cartTitle" style="margin-bottom:8px">Items to pull</h2><div id="cart"></div></section>
+</main>
+<div class="bar"><button class="primary" id="submit" disabled>Complete pull</button></div>
+
+<div class="sheet" id="itemSheet" hidden><div class="panel" role="dialog" aria-modal="true" aria-labelledby="iName">
+  <div><h2 id="iName"></h2><p id="iInfo"></p></div>
+  <p class="stock" id="iStock"></p>
+  <p class="warn" id="iWarn" hidden></p>
+  <div><label for="iQty">How many are you taking?</label>
+    <div class="step"><button class="plain" id="less" aria-label="One less">−</button><input id="iQty" type="number" inputmode="numeric" min="1" step="1"><button class="plain" id="more" aria-label="One more">+</button></div></div>
+  <div class="two"><button class="plain" id="iCancel">Cancel</button><button class="primary" id="iAdd">Add</button></div>
+</div></div>
+
+<div class="sheet" id="doneSheet" hidden><div class="panel" role="dialog" aria-modal="true" aria-labelledby="dTitle">
+  <h2 id="dTitle"></h2><div id="dBody"></div><button class="primary" id="dNew">Start a new pull</button>
+</div></div>
+
+<div id="cam" hidden><p id="camMsg"></p><video id="video" playsinline muted></video><div id="aim"></div><button class="plain" id="camClose">Close camera</button></div>
+
+<script src="lib/jsQR.js"></script>
+<script>
+/* Leave false until the updated Apps Script is deployed and the pilot is approved. */
+const LIVE=false;
+const API='https://script.google.com/macros/s/AKfycbxmKcUMX_kQ51jDcsnnBEggjnwc15l-PW1kbb7O5ndvs1hZn2Z9g3emQnhJlMQ0k-wSgQ/exec';
+const STORE=LIVE?'rebathPull':'rebathPullTest';
+const $=id=>document.getElementById(id);
+const S=v=>(v===null||v===undefined)?'':String(v).trim();
+const esc=v=>S(v).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+let bySku={},ready=false,sending=false,current=null,stream=null,frame=0;
+let pull=load();
+
+function newId(){return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,12);}
+function load(){
+  let p={};
+  try{p=JSON.parse(localStorage.getItem(STORE))||{};}catch(e){}
+  return {id:p.id||newId(),who:p.who||'',job:p.job||'',cart:Array.isArray(p.cart)?p.cart:[]};
+}
+function store(){try{localStorage.setItem(STORE,JSON.stringify(pull));}catch(e){}}
+function say(t,bad){$('status').textContent=t;$('status').className='status'+(bad?' bad':'');}
+
+async function loadInventory(){
+  try{
+    const res=await fetch(API+'?action=getInventory&t='+Date.now());
+    const rows=await res.json();
+    if(!Array.isArray(rows))throw new Error(rows.error||'bad response');
+    bySku={};
+    rows.slice(1).forEach(r=>{const sku=S(r[2]);if(sku&&S(r[1]))bySku[sku.toLowerCase()]={sku:sku,name:S(r[1]),finish:S(r[4]),details:S(r[5]),qty:parseInt(r[6])||0,location:S(r[8])};});
+    ready=true;$('scanBtn').disabled=$('findBtn').disabled=false;
+    say(Object.keys(bySku).length+' items loaded');
+    return true;
+  }catch(e){
+    say('Could not load inventory. Check your signal, then reload this page.',true);
+    return false;
+  }
+}
+
+/* A label holds this page's address plus ?sku=. A plain SKU also works. */
+function skuFrom(text){
+  try{const u=new URL(text);return S(u.searchParams.get('sku'));}catch(e){return S(text);}
+}
+function openSku(sku){
+  const item=bySku[S(sku).toLowerCase()];
+  if(!item){say('No item found for "'+S(sku).slice(0,40)+'".',true);return false;}
+  current=item;
+  const had=pull.cart.find(c=>c.sku===item.sku);
+  $('iName').textContent=item.name;
+  $('iInfo').textContent=[item.sku,item.finish,item.details].filter(Boolean).join(' · ');
+  $('iStock').textContent=item.qty+' on record'+(item.location?' · '+item.location:'');
+  $('iQty').value=had?had.qty:1;
+  $('iAdd').textContent=had?'Update quantity':'Add';
+  $('itemSheet').hidden=false;check();$('iAdd').focus();
+  return true;
+}
+function wanted(){const n=Number($('iQty').value);return Number.isInteger(n)&&n>0?n:0;}
+function check(){
+  const n=wanted();
+  $('iAdd').disabled=!n;$('less').disabled=n<=1;
+  const short=n>current.qty;
+  $('iWarn').hidden=!short;
+  if(short)$('iWarn').textContent='The system shows only '+current.qty+'. If you have '+n+' in hand, add it. It will be flagged for a count.';
+}
+function addItem(){
+  const n=wanted();if(!n)return;
+  const line={sku:current.sku,name:current.name,finish:current.finish,details:current.details,qty:n};
+  const i=pull.cart.findIndex(c=>c.sku===line.sku);
+  if(i<0)pull.cart.push(line);else pull.cart[i]=line;
+  $('itemSheet').hidden=true;store();draw();say(line.name+' added.');
+}
+const isFlag=c=>{const it=bySku[c.sku.toLowerCase()];return !!it&&c.qty>it.qty;};
+function draw(){
+  const n=pull.cart.reduce((a,c)=>a+c.qty,0);
+  $('cartTitle').textContent='Items to pull'+(n?' ('+n+')':'');
+  $('cart').innerHTML=pull.cart.length?pull.cart.map((c,i)=>'<div class="row"><span class="qty">'+c.qty+'×</span><div><b>'+esc(c.name)+'</b><small>'+esc([c.sku,c.finish,c.details].filter(Boolean).join(' · '))+'</small>'+(isFlag(c)?'<small class="flag">Needs a count</small>':'')+'</div><button class="plain" data-i="'+i+'" aria-label="Remove '+esc(c.name)+'">Remove</button></div>').join(''):'<p class="empty">Nothing scanned yet.</p>';
+  $('submit').disabled=sending||!ready||!pull.cart.length||!pull.who.trim()||!pull.job.trim();
+}
+
+async function submit(){
+  if(sending)return;
+  sending=true;draw();$('submit').textContent='Checking stock…';
+  try{
+    if(!await loadInventory())throw new Error('Nothing was sent. Check your signal and try again.');
+    const gone=pull.cart.find(c=>!bySku[c.sku.toLowerCase()]);
+    if(gone)throw new Error('SKU '+gone.sku+' is no longer in inventory. Remove it to continue.');
+    const items=pull.cart.filter(c=>!isFlag(c)),flags=pull.cart.filter(isFlag);
+    let title='Test complete',lead='Nothing was changed. A live pull would do this:';
+    if(LIVE){
+      $('submit').textContent='Saving…';
+      const res=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'completePull',pullId:pull.id,installer:pull.who.trim(),customer:pull.job.trim(),notes:'',items:items.map(c=>({sku:c.sku,qty:c.qty})),flags:flags.map(c=>({sku:c.sku,qty:c.qty}))})});
+      const data=await res.json();
+      if(data.error)throw new Error(data.error);
+      title='Pull complete';lead=data.emailed===false?'Saved, but the receipt email did not send. Tell the office.':'Saved, and the receipt was sent.';
+    }
+    $('dTitle').textContent=title;
+    $('dBody').innerHTML='<p>'+esc(lead)+'</p>'+items.map(c=>{const q=bySku[c.sku.toLowerCase()].qty;return '<div class="row"><div><b>'+esc(c.name)+'</b><small>'+esc(c.sku)+': stock '+q+' → '+(q-c.qty)+'</small></div></div>';}).join('')+flags.map(c=>'<div class="row"><div><b>'+esc(c.name)+'</b><small class="flag">'+esc(c.sku)+': flagged for a count, took '+c.qty+'</small></div></div>').join('');
+    $('doneSheet').hidden=false;$('dNew').focus();
+  }catch(e){
+    say(e.message==='Failed to fetch'||e.message==='Load failed'?'No signal. Your items are kept. Tap Complete pull again; it will not count twice.':e.message,true);
+    window.scrollTo(0,0);
+  }
+  sending=false;$('submit').textContent='Complete pull';draw();
+}
+
+async function openCam(){
+  $('cam').hidden=false;$('camMsg').textContent='Starting camera…';
+  try{
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error();
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280}},audio:false});
+    if($('cam').hidden){s.getTracks().forEach(t=>t.stop());return;}
+    stream=s;$('video').srcObject=s;await $('video').play();
+    $('camMsg').textContent='Point at the square code on the label';
+    look();
+  }catch(e){
+    closeCam();
+    say('The camera did not open. Allow camera access for this site, or type the SKU.',true);
+  }
+}
+function closeCam(){clearTimeout(frame);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$('video').srcObject=null;$('cam').hidden=true;}
+const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
+function look(){
+  if(!stream)return;
+  const v=$('video');
+  if(v.videoWidth){
+    const k=Math.min(1,800/Math.max(v.videoWidth,v.videoHeight));
+    canvas.width=Math.round(v.videoWidth*k);canvas.height=Math.round(v.videoHeight*k);
+    ctx.drawImage(v,0,0,canvas.width,canvas.height);
+    const hit=jsQR(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height,{inversionAttempts:'dontInvert'});
+    if(hit&&hit.data){
+      if(bySku[skuFrom(hit.data).toLowerCase()]){if(navigator.vibrate)navigator.vibrate(60);closeCam();openSku(skuFrom(hit.data));return;}
+      $('camMsg').textContent='That code is not in inventory. Try another label.';
+    }
+  }
+  frame=setTimeout(look,120);
+}
+
+$('testBar').hidden=LIVE;
+$('who').value=pull.who;$('job').value=pull.job;
+$('who').oninput=e=>{pull.who=e.target.value;store();draw();};
+$('job').oninput=e=>{pull.job=e.target.value;store();draw();};
+$('scanBtn').onclick=openCam;$('camClose').onclick=closeCam;
+$('typed').onsubmit=e=>{e.preventDefault();if(S($('sku').value)&&openSku($('sku').value))$('sku').value='';};
+$('less').onclick=()=>{$('iQty').value=Math.max(1,wanted()-1);check();};
+$('more').onclick=()=>{$('iQty').value=wanted()+1;check();};
+$('iQty').oninput=check;$('iAdd').onclick=addItem;$('iCancel').onclick=()=>{$('itemSheet').hidden=true;};
+$('cart').onclick=e=>{const b=e.target.closest('button');if(b){pull.cart.splice(Number(b.dataset.i),1);store();draw();}};
+$('submit').onclick=submit;
+$('dNew').onclick=()=>{pull={id:newId(),who:pull.who,job:'',cart:[]};$('job').value='';store();$('doneSheet').hidden=true;draw();loadInventory();window.scrollTo(0,0);};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&!$('cam').hidden)closeCam();});
+draw();
+loadInventory().then(ok=>{
+  draw();
+  const sku=new URLSearchParams(location.search).get('sku');
+  if(ok&&sku){openSku(sku);history.replaceState(null,'',location.pathname);}
+});
+</script>
+</body>
+</html>
